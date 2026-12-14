@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.3.0
 
 - **pnpm lockfiles**: reads `pnpm-lock.yaml` (lockfile v5.x, v6 and v9,
   including workspaces), so pnpm projects get the same coverage as npm ones,
