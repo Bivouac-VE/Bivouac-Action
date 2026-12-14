@@ -139,8 +139,7 @@ one you need in [Discussions](https://github.com/Bivouac-VE/Bivouac-Action/discu
 ## About Bivouac
 
 This Action is the free "investigate" step of [Bivouac](https://getbivouac.com/?utm_source=github-action&utm_medium=readme).
-The hosted product goes further: it picks the fix, runs your own tests in a
-sandbox and opens the PR only when they pass. Installing this Action does not
+The hosted product goes further: it picks the fix, opens the fix PR, runs your own CI on it and reports the result for you to review and merge. Installing this Action does not
 enable any of that.
 
 ## Contributing
