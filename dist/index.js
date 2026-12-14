@@ -33469,6 +33469,8 @@ exports.toSemver = toSemver;
 exports.normalizePyName = normalizePyName;
 exports.detectNpmBumps = detectNpmBumps;
 exports.detectNpmLockBumps = detectNpmLockBumps;
+exports.parsePnpmKey = parsePnpmKey;
+exports.detectPnpmLockBumps = detectPnpmLockBumps;
 exports.detectPipBumps = detectPipBumps;
 exports.detectGoBumps = detectGoBumps;
 exports.manifestKindForPath = manifestKindForPath;
@@ -33633,9 +33635,14 @@ function directNames(content) {
     }
 }
 function detectNpmLockBumps(before, after) {
-    const a = lockVersions(before);
-    const b = lockVersions(after);
-    const direct = directNames(after);
+    return bumpsFromVersionSets(lockVersions(before), lockVersions(after), directNames(after));
+}
+/**
+ * Compare installed-version sets from two lockfiles. A package that lost a
+ * version and gained a higher one counts as a bump from the highest removed
+ * version to the highest added one.
+ */
+function bumpsFromVersionSets(a, b, direct) {
     const out = [];
     for (const [name, afterSet] of b) {
         const beforeSet = a.get(name);
@@ -33653,6 +33660,101 @@ function detectNpmLockBumps(before, after) {
 }
 function cmpDesc(x, y) {
     return semver_1.default.gt(x, y) ? -1 : semver_1.default.lt(x, y) ? 1 : 0;
+}
+// ---------------------------------------------------------------------------
+// npm: pnpm-lock.yaml (lockfile v5.x, v6 and v9)
+// ---------------------------------------------------------------------------
+//
+// Read line by line rather than with a YAML library: we only need the keys of
+// a few top-level maps, and it keeps the bundled Action small.
+//
+// Package keys by lockfile version:
+//   v5.x  /lodash/4.17.21            /@babel/core/7.24.0_react@18.2.0
+//   v6    /lodash@4.17.21            /@babel/core@7.24.0(react@18.2.0)
+//   v9    lodash@4.17.21             '@babel/core@7.24.0(react@18.2.0)'
+// v9 lists each package under `packages:` and again, with peer suffixes, under
+// `snapshots:`. Direct dependencies are the names listed under `importers:`
+// (workspaces, and every v9 lockfile) or under top-level `dependencies:` etc.
+// (single-project v5 and v6 lockfiles).
+const PNPM_DEP_BLOCKS = new Set(['dependencies', 'devDependencies', 'optionalDependencies']);
+const NPM_NAME = /^(?:@[^/@\s]+\/)?[^/@\s]+$/;
+function unquote(s) {
+    const t = s.trim();
+    if (t.length >= 2 && (t[0] === "'" || t[0] === '"') && t[t.length - 1] === t[0]) {
+        return t.slice(1, -1);
+    }
+    return t;
+}
+/** Split a pnpm package key into name and exact version. Null for git, file and tarball entries. */
+function parsePnpmKey(rawKey) {
+    let key = unquote(rawKey).replace(/^\//, '');
+    const paren = key.indexOf('(');
+    if (paren !== -1)
+        key = key.slice(0, paren); // v6/v9 peer suffix
+    // v6 / v9: name@version
+    const at = key.lastIndexOf('@');
+    if (at > 0) {
+        const name = key.slice(0, at);
+        const version = semver_1.default.valid(key.slice(at + 1));
+        if (version && NPM_NAME.test(name))
+            return { name, version };
+    }
+    // v5.x: name/version, optionally followed by _peer-suffix
+    const m = key.match(/^((?:@[^/]+\/)?[^/@]+)\/([^/_]+)(?:_.*)?$/);
+    if (m && m[1] && m[2]) {
+        const version = semver_1.default.valid(m[2]);
+        if (version && NPM_NAME.test(m[1]))
+            return { name: m[1], version };
+    }
+    return null;
+}
+function readPnpmLock(content) {
+    const versions = new Map();
+    const direct = new Set();
+    let section = '';
+    let depBlockIndent = -1; // indent of the current dependencies:/devDependencies: line
+    for (const raw of content.split(/\r?\n/)) {
+        if (!raw.trim() || raw.trimStart().startsWith('#'))
+            continue;
+        const indent = raw.length - raw.trimStart().length;
+        const keyMatch = raw.trim().match(/^((?:'[^']*'|"[^"]*"|[^:\s][^:]*?)):(?:\s|$)/);
+        const key = keyMatch?.[1] ? unquote(keyMatch[1]) : null;
+        if (indent === 0) {
+            section = key ?? '';
+            depBlockIndent = PNPM_DEP_BLOCKS.has(section) ? 0 : -1;
+            continue;
+        }
+        if (!key)
+            continue;
+        if ((section === 'packages' || section === 'snapshots') && indent === 2) {
+            const parsed = parsePnpmKey(key);
+            if (!parsed)
+                continue;
+            const set = versions.get(parsed.name) ?? new Set();
+            set.add(parsed.version);
+            versions.set(parsed.name, set);
+            continue;
+        }
+        if (section === 'importers' || depBlockIndent === 0) {
+            if (section === 'importers' && indent === 4) {
+                depBlockIndent = PNPM_DEP_BLOCKS.has(key) ? 4 : -1;
+                continue;
+            }
+            if (section === 'importers' && indent <= 2) {
+                depBlockIndent = -1;
+                continue;
+            }
+            if (depBlockIndent >= 0 && indent === depBlockIndent + 2 && NPM_NAME.test(key)) {
+                direct.add(key);
+            }
+        }
+    }
+    return { versions, direct };
+}
+function detectPnpmLockBumps(before, after) {
+    const a = readPnpmLock(before);
+    const b = readPnpmLock(after);
+    return bumpsFromVersionSets(a.versions, b.versions, b.direct);
 }
 // ---------------------------------------------------------------------------
 // Python: requirements*.txt, poetry.lock, uv.lock
@@ -33729,12 +33831,17 @@ function detectGoBumps(before, after) {
     }
     return out;
 }
+function isLockKind(kind) {
+    return kind === 'npm-lock' || kind === 'pnpm-lock';
+}
 function manifestKindForPath(filename) {
     const base = filename.split('/').pop() ?? filename;
     if (base === 'package.json')
         return 'npm-manifest';
     if (base === 'package-lock.json' || base === 'npm-shrinkwrap.json')
         return 'npm-lock';
+    if (base === 'pnpm-lock.yaml')
+        return 'pnpm-lock';
     if (/^requirements.*\.txt$/.test(base) || base === 'poetry.lock' || base === 'uv.lock')
         return 'pip';
     if (base === 'go.mod')
@@ -33743,7 +33850,7 @@ function manifestKindForPath(filename) {
 }
 function ecosystemForPath(filename) {
     const kind = manifestKindForPath(filename);
-    if (kind === 'npm-manifest' || kind === 'npm-lock')
+    if (kind === 'npm-manifest' || kind === 'npm-lock' || kind === 'pnpm-lock')
         return 'npm';
     if (kind === 'pip')
         return 'pip';
@@ -33759,6 +33866,8 @@ function detectBumps(filename, before, after) {
             return tag(detectNpmBumps(before, after));
         case 'npm-lock':
             return tag(detectNpmLockBumps(before, after));
+        case 'pnpm-lock':
+            return tag(detectPnpmLockBumps(before, after));
         case 'pip':
             return tag(detectPipBumps(filename, before, after));
         case 'go':
@@ -33768,9 +33877,9 @@ function detectBumps(filename, before, after) {
     }
 }
 /**
- * Merge bumps from several files. When package.json and package-lock.json
- * both report the same package, keep the lockfile's (exact installed) versions
- * but remember it is a direct dependency.
+ * Merge bumps from several files. When package.json and a lockfile
+ * (package-lock.json or pnpm-lock.yaml) both report the same package, keep the
+ * lockfile's (exact installed) versions but remember it is a direct dependency.
  */
 function mergeBumps(bumps) {
     const byKey = new Map();
@@ -33783,8 +33892,8 @@ function mergeBumps(bumps) {
             order.push(key);
             continue;
         }
-        const prevIsLock = manifestKindForPath(prev.file ?? '') === 'npm-lock';
-        const curIsLock = manifestKindForPath(b.file ?? '') === 'npm-lock';
+        const prevIsLock = isLockKind(manifestKindForPath(prev.file ?? ''));
+        const curIsLock = isLockKind(manifestKindForPath(b.file ?? ''));
         const keep = curIsLock && !prevIsLock ? b : prev;
         byKey.set(key, { ...keep, direct: Boolean(prev.direct || b.direct) || keep.direct });
     }
