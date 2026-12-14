@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **pnpm lockfiles**: reads `pnpm-lock.yaml` (lockfile v5.x, v6 and v9,
+  including workspaces), so pnpm projects get the same coverage as npm ones,
+  including lockfile-only bumps of indirect dependencies. Peer-dependency
+  suffixes are ignored, and git, tarball and local entries are skipped.
+
 ## v1.2.1
 
 - Marketplace listing renamed to "Bivouac Dependency Bump Advisor". No code changes; `uses: Bivouac-VE/bivouac-action@v1` keeps working.

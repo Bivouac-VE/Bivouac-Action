@@ -67,12 +67,12 @@ doesn't replace any of them.
 
 | Ecosystem | Files read | Advisories | Release notes |
 | --- | --- | --- | --- |
-| npm | `package.json`, `package-lock.json`, `npm-shrinkwrap.json` | ✓ | ✓ (via the npm registry → GitHub Releases / CHANGELOG.md) |
+| npm | `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` (v5 to v9) | ✓ | ✓ (via the npm registry → GitHub Releases / CHANGELOG.md) |
 | Python | `requirements*.txt` (pinned `==`), `poetry.lock`, `uv.lock` | ✓ | ✓ (via PyPI project URLs) |
 | Go | `go.mod` | ✓ | ✓ (for `github.com/…` and `golang.org/x/…` modules) |
 
 Lockfiles matter: when Dependabot fixes a vulnerable **indirect** dependency it
-often changes only `package-lock.json`. The Action reads lockfiles, marks those
+often changes only `package-lock.json` or `pnpm-lock.yaml`. The Action reads lockfiles, marks those
 packages as indirect, and prefers the exact installed version when both the
 manifest and the lockfile change.
 
@@ -133,7 +133,7 @@ PRs come from branches in your repo, so they work.
 **Does it block merging?** No. It only comments. It never fails the check
 because of findings.
 
-**What's next?** Maven, Cargo, RubyGems, and yarn/pnpm lockfiles. Ask for the
+**What's next?** Maven, Cargo, RubyGems, and yarn lockfiles. Ask for the
 one you need in [Discussions](https://github.com/Bivouac-VE/Bivouac-Action/discussions).
 
 ## About Bivouac
