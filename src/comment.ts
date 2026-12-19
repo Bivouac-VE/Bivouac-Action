@@ -1,5 +1,6 @@
 import semver from 'semver';
 import { toSemver } from './ecosystems';
+import { renderRuntimeSection, type RuntimeFinding } from './runtime-check';
 import { COMMENT_MARKER } from './state';
 import type {
   BreakingChangeCategory,
@@ -205,16 +206,24 @@ function renderBumpSection(result: BumpResult): string {
   return lines.join('\n');
 }
 
-export function renderComment(results: BumpResult[], opts: { skipped?: number } = {}): string {
+export function renderComment(
+  results: BumpResult[],
+  opts: { skipped?: number; runtime?: RuntimeFinding[] } = {},
+): string {
   const lines: string[] = [];
   lines.push(COMMENT_MARKER);
   lines.push('## Dependency bump CVE summary');
   lines.push('');
   lines.push('_Advisories from the [GitHub Advisory Database](https://github.com/advisories); breaking changes from upstream release notes._');
   lines.push('');
+  const runtime = renderRuntimeSection(opts.runtime ?? []);
   if (results.length === 0) {
     lines.push('_No dependency bumps detected in the PR._');
     lines.push('');
+    if (runtime) {
+      lines.push(runtime);
+      lines.push('');
+    }
     return lines.join('\n');
   }
   lines.push(summaryLine(results));
@@ -227,6 +236,10 @@ export function renderComment(results: BumpResult[], opts: { skipped?: number } 
     lines.push(
       `_${opts.skipped} more indirect bump(s) in this PR were not analysed, to stay within GitHub API rate limits._`,
     );
+    lines.push('');
+  }
+  if (runtime) {
+    lines.push(runtime);
     lines.push('');
   }
   return lines.join('\n');

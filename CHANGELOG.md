@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Node.js runtime check**: flags a pinned Node.js version with a known
+  runtime vulnerability, which no lockfile bump can fix. Reads `.nvmrc`,
+  `.node-version`, `.tool-versions`, `package.json` (`engines.node` and
+  `volta.node`, exact versions only) and the root `Dockerfile`. First
+  advisory covered: CVE-2026-143945 (Node.js 26 `JSON.parse`, fixed in
+  26.15.1). Bare majors such as `26` and ranges are not flagged.
+
 ## v1.3.0
 
 - **pnpm lockfiles**: reads `pnpm-lock.yaml` (lockfile v5.x, v6 and v9,

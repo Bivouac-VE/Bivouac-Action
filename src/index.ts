@@ -6,6 +6,7 @@ import { lookupAdvisories } from './cve-lookup';
 import { detectBumps, manifestKindForPath, mergeBumps } from './ecosystems';
 import { readInputs } from './inputs';
 import { appendPrWarnings } from './pr-description';
+import { checkNodeRuntime } from './runtime-check';
 import { COMMENT_MARKER, findExistingComment } from './state';
 import type { Bump, BumpResult, Inputs } from './types';
 
@@ -189,7 +190,18 @@ export async function process(
     }),
   );
 
-  const body = renderComment(results, { skipped });
+  // Node.js runtime pins can't be fixed by a lockfile bump; flag known
+  // vulnerable versions so the PR doesn't read as "all clear". Best effort.
+  let runtime: Awaited<ReturnType<typeof checkNodeRuntime>> = [];
+  try {
+    runtime = await checkNodeRuntime((path) =>
+      fetchFileAt(octokit, prCtx.owner, prCtx.repo, path, prCtx.headSha),
+    );
+  } catch {
+    runtime = [];
+  }
+
+  const body = renderComment(results, { skipped, runtime });
   const commentId = await postComment(octokit, inputs, prCtx, body);
   const { updated, warningCount } = await appendPrWarnings(
     octokit,
