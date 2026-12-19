@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.4.0
 
 - **Node.js runtime check**: flags a pinned Node.js version with a known
   runtime vulnerability, which no lockfile bump can fix. Reads `.nvmrc`,
