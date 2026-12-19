@@ -33121,6 +33121,7 @@ exports.clearingVersion = clearingVersion;
 exports.renderComment = renderComment;
 const semver_1 = __importDefault(__nccwpck_require__(2088));
 const ecosystems_1 = __nccwpck_require__(5878);
+const runtime_check_1 = __nccwpck_require__(1454);
 const state_1 = __nccwpck_require__(2462);
 function advisoryCell(c) {
     return c.url ? `[\`${c.id}\`](${c.url})` : `\`${c.id}\``;
@@ -33320,9 +33321,14 @@ function renderComment(results, opts = {}) {
     lines.push('');
     lines.push('_Advisories from the [GitHub Advisory Database](https://github.com/advisories); breaking changes from upstream release notes._');
     lines.push('');
+    const runtime = (0, runtime_check_1.renderRuntimeSection)(opts.runtime ?? []);
     if (results.length === 0) {
         lines.push('_No dependency bumps detected in the PR._');
         lines.push('');
+        if (runtime) {
+            lines.push(runtime);
+            lines.push('');
+        }
         return lines.join('\n');
     }
     lines.push(summaryLine(results));
@@ -33333,6 +33339,10 @@ function renderComment(results, opts = {}) {
     }
     if (opts.skipped && opts.skipped > 0) {
         lines.push(`_${opts.skipped} more indirect bump(s) in this PR were not analysed, to stay within GitHub API rate limits._`);
+        lines.push('');
+    }
+    if (runtime) {
+        lines.push(runtime);
         lines.push('');
     }
     return lines.join('\n');
@@ -33954,6 +33964,7 @@ const cve_lookup_1 = __nccwpck_require__(5766);
 const ecosystems_1 = __nccwpck_require__(5878);
 const inputs_1 = __nccwpck_require__(8422);
 const pr_description_1 = __nccwpck_require__(7870);
+const runtime_check_1 = __nccwpck_require__(1454);
 const state_1 = __nccwpck_require__(2462);
 Object.defineProperty(exports, "COMMENT_MARKER", ({ enumerable: true, get: function () { return state_1.COMMENT_MARKER; } }));
 const MAX_BUMPS = 40;
@@ -34099,7 +34110,16 @@ async function process(prCtx, octokit, inputs) {
             breakingChanges,
         };
     }));
-    const body = (0, comment_1.renderComment)(results, { skipped });
+    // Node.js runtime pins can't be fixed by a lockfile bump; flag known
+    // vulnerable versions so the PR doesn't read as "all clear". Best effort.
+    let runtime = [];
+    try {
+        runtime = await (0, runtime_check_1.checkNodeRuntime)((path) => fetchFileAt(octokit, prCtx.owner, prCtx.repo, path, prCtx.headSha));
+    }
+    catch {
+        runtime = [];
+    }
+    const body = (0, comment_1.renderComment)(results, { skipped, runtime });
     const commentId = await postComment(octokit, inputs, prCtx, body);
     const { updated, warningCount } = await (0, pr_description_1.appendPrWarnings)(octokit, { owner: prCtx.owner, repo: prCtx.repo, prNumber: prCtx.prNumber }, results);
     return { body, results, commentId, prDescriptionUpdated: updated, prWarningCount: warningCount };
@@ -34425,6 +34445,159 @@ async function appendPrWarnings(octokit, prCtx, results) {
         core.warning(`Failed to update PR #${prCtx.prNumber} description with breaking-change warnings: ${reason}. CI run continues unaffected.`);
         return { updated: false, reason, warningCount: rows.length };
     }
+}
+
+
+/***/ }),
+
+/***/ 1454:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.RUNTIME_PIN_FILES = exports.NODE_RUNTIME_ADVISORIES = void 0;
+exports.parsePins = parsePins;
+exports.findingsFor = findingsFor;
+exports.checkNodeRuntime = checkNodeRuntime;
+exports.renderRuntimeSection = renderRuntimeSection;
+const semver_1 = __importDefault(__nccwpck_require__(2088));
+exports.NODE_RUNTIME_ADVISORIES = [
+    {
+        id: 'CVE-2026-143945',
+        ghsa: 'GHSA-x786-6gw9-p85p',
+        severity: 'critical',
+        summary: 'Memory corruption in JSON.parse() on malformed input: remote crash, and code execution in a demonstrated exploit.',
+        url: 'https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability',
+        lines: [
+            { introduced: '26.0.0', fixed: '26.15.1' },
+            { introduced: '27.0.0-alpha.0', fixed: '27.0.0-alpha.0.4.0' },
+        ],
+    },
+];
+/** Files at the repository root that commonly pin a Node.js version. */
+exports.RUNTIME_PIN_FILES = [
+    '.nvmrc',
+    '.node-version',
+    '.tool-versions',
+    'package.json',
+    'Dockerfile',
+];
+/** A full version like `26.14.0` or `v26.14.0`. Ranges and bare majors are not pins. */
+function exactVersion(raw) {
+    const s = raw.trim().replace(/^=/, '').replace(/^v/, '');
+    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(s))
+        return null;
+    return semver_1.default.valid(s);
+}
+function parsePins(file, content) {
+    if (!content)
+        return [];
+    const pins = [];
+    const base = file.split('/').pop() ?? file;
+    if (base === '.nvmrc' || base === '.node-version') {
+        const first = content
+            .split(/\r?\n/)
+            .map((l) => l.replace(/#.*/, '').trim())
+            .find((l) => l.length > 0);
+        const v = first ? exactVersion(first) : null;
+        if (v)
+            pins.push({ file, version: v, where: base });
+        return pins;
+    }
+    if (base === '.tool-versions') {
+        for (const line of content.split(/\r?\n/)) {
+            const m = line.replace(/#.*/, '').trim().match(/^(nodejs|node)\s+(\S+)/);
+            if (!m)
+                continue;
+            const [, tool = '', raw = ''] = m;
+            const v = exactVersion(raw);
+            if (v)
+                pins.push({ file, version: v, where: `${tool} ${raw}` });
+        }
+        return pins;
+    }
+    if (base === 'package.json') {
+        let pkg;
+        try {
+            pkg = JSON.parse(content);
+        }
+        catch {
+            return pins;
+        }
+        const engines = pkg.engines;
+        if (engines && typeof engines.node === 'string') {
+            const v = exactVersion(engines.node);
+            if (v)
+                pins.push({ file, version: v, where: 'engines.node' });
+        }
+        const volta = pkg.volta;
+        if (volta && typeof volta.node === 'string') {
+            const v = exactVersion(volta.node);
+            if (v)
+                pins.push({ file, version: v, where: 'volta.node' });
+        }
+        return pins;
+    }
+    if (base === 'Dockerfile' || base.endsWith('.Dockerfile')) {
+        const re = /^\s*FROM\s+(?:--\S+\s+)*(?:docker\.io\/)?(?:library\/)?node:v?(\d+\.\d+\.\d+)/gim;
+        let m;
+        while ((m = re.exec(content)) !== null) {
+            const raw = m[1] ?? '';
+            const v = exactVersion(raw);
+            if (v)
+                pins.push({ file, version: v, where: `FROM node:${raw}` });
+        }
+        return pins;
+    }
+    return pins;
+}
+function findingsFor(pins, advisories = exports.NODE_RUNTIME_ADVISORIES) {
+    const out = [];
+    for (const pin of pins) {
+        for (const advisory of advisories) {
+            for (const line of advisory.lines) {
+                if (!semver_1.default.lt(pin.version, line.introduced) && semver_1.default.lt(pin.version, line.fixed)) {
+                    out.push({ pin, advisory, fixed: line.fixed });
+                    break;
+                }
+            }
+        }
+    }
+    return out;
+}
+/**
+ * Reads the pin files at `ref` with `fetch` (returns '' when a file is absent)
+ * and reports pinned Node.js versions affected by a known runtime advisory.
+ */
+async function checkNodeRuntime(fetch) {
+    const pins = [];
+    for (const file of exports.RUNTIME_PIN_FILES) {
+        const content = await fetch(file);
+        pins.push(...parsePins(file, content));
+    }
+    return findingsFor(pins);
+}
+function renderRuntimeSection(findings) {
+    if (findings.length === 0)
+        return '';
+    const lines = [];
+    lines.push('### Node.js runtime');
+    lines.push('');
+    lines.push('_This repository pins a Node.js version with a known vulnerability. Lockfile bumps cannot fix it: upgrade Node itself, then restart running processes._');
+    lines.push('');
+    lines.push('| File | Pinned | Advisory | Severity | Upgrade to |');
+    lines.push('| --- | --- | --- | --- | --- |');
+    for (const f of findings) {
+        const id = f.advisory.ghsa ? `${f.advisory.id} (${f.advisory.ghsa})` : f.advisory.id;
+        lines.push(`| \`${f.pin.file}\` (\`${f.pin.where}\`) | \`${f.pin.version}\` | [${id}](${f.advisory.url}) | ${f.advisory.severity} | \`${f.fixed}\` or later |`);
+    }
+    lines.push('');
+    lines.push('<sub>Checks .nvmrc, .node-version, .tool-versions, package.json (engines, volta) and the root Dockerfile. setup-node versions in workflows are not checked yet.</sub>');
+    return lines.join('\n');
 }
 
 
